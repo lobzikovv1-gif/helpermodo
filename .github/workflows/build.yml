@@ -1,0 +1,1254 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: files
+        run: |
+          mkdir -p "$(dirname settings.gradle)"
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  gradlePluginPortal()
+                  maven { url = 'https://maven.minecraftforge.net/' }
+              }
+          }
+          plugins { id 'org.gradle.toolchains.foojay-resolver-convention' version '0.8.0' }
+          rootProject.name = 'helpermod'
+          EOF
+          mkdir -p "$(dirname build.gradle)"
+          cat > build.gradle <<'EOF'
+          plugins { id 'net.minecraftforge.gradle' version '[6.0.24,6.2)' }
+          version = '1.9.0'
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          minecraft { mappings channel: 'official', version: '1.21' }
+          dependencies { minecraft 'net.minecraftforge:forge:1.21-51.0.33' }
+          tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+          EOF
+          mkdir -p "$(dirname gradle.properties)"
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3G
+          org.gradle.daemon=false
+          EOF
+          mkdir -p "$(dirname src/main/resources/META-INF/mods.toml)"
+          cat > src/main/resources/META-INF/mods.toml <<'EOF'
+          modLoader="javafml"
+          loaderVersion="[51,)"
+          license="MIT"
+          [[mods]]
+          modId="helpermod"
+          version="1.9.0"
+          displayName="Helper Menu"
+          EOF
+          mkdir -p "$(dirname src/main/resources/pack.mcmeta)"
+          cat > src/main/resources/pack.mcmeta <<'EOF'
+          {"pack":{"description":"Helper Menu","pack_format":34}}
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/HelperMod.java)"
+          cat > src/main/java/com/example/helper/HelperMod.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod("helpermod")
+          public class HelperMod {
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/ClientEvents.java)"
+          cat > src/main/java/com/example/helper/ClientEvents.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+          import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.effect.MobEffectInstance;
+          import net.minecraft.world.effect.MobEffects;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.world.item.Items;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+          import net.minecraft.world.entity.ai.attributes.Attributes;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.ScreenEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class ClientEvents {
+              static boolean nightVision = false;
+              static boolean autoTotem = false;
+
+              @SubscribeEvent
+              public static void onScreen(ScreenEvent.Init.Post event) {
+                  var screen = event.getScreen();
+                  if (screen instanceof InventoryScreen || screen instanceof CreativeModeInventoryScreen) {
+                      event.addListener(Button.builder(Component.literal("\u2605 Меню"),
+                              b -> Minecraft.getInstance().setScreen(new MenuScreen()))
+                              .bounds(screen.width / 2 - 30, 4, 60, 20).build());
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END) return;
+                  Minecraft mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null) return;
+
+                  if (nightVision) {
+                      player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 400, 0, false, false, false));
+                  }
+
+                  if (!autoTotem || player.isSpectator() || player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) return;
+                  if (player.containerMenu != player.inventoryMenu || !player.inventoryMenu.getCarried().isEmpty()) return;
+
+                  for (int i = 0; i < 36; i++) {
+                      if (player.getInventory().getItem(i).is(Items.TOTEM_OF_UNDYING)) {
+                          int slot = i < 9 ? i + 36 : i;
+                          mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, slot, 40, ClickType.SWAP, player);
+                          return;
+                      }
+                  }
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/MenuScreen.java)"
+          cat > src/main/java/com/example/helper/MenuScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.effect.MobEffects;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.BooleanSupplier;
+
+          public class MenuScreen extends Screen {
+              private static int page = 0;
+              private final List<MenuEntry> entries = new ArrayList<>();
+
+              private static class MenuEntry {
+                  final String label;
+                  final BooleanSupplier active;
+                  final Runnable action;
+                  MenuEntry(String label, BooleanSupplier active, Runnable action) {
+                      this.label = label;
+                      this.active = active;
+                      this.action = action;
+                  }
+              }
+
+              public MenuScreen() {
+                  super(Component.literal("HelperMod"));
+              }
+
+              private void add(String label, BooleanSupplier active, Runnable action) {
+                  entries.add(new MenuEntry(label, active, action));
+              }
+
+              @Override
+              protected void init() {
+                  entries.clear();
+                  if (page == 0) {
+                      add("Ночное зрение", () -> ClientEvents.nightVision, () -> {
+                          ClientEvents.nightVision = !ClientEvents.nightVision;
+                          if (!ClientEvents.nightVision && minecraft.player != null)
+                              minecraft.player.removeEffect(MobEffects.NIGHT_VISION);
+                      });
+                      add("Авто-тотем", () -> ClientEvents.autoTotem, () -> ClientEvents.autoTotem = !ClientEvents.autoTotem);
+                      add("Подсветка руд", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
+                      add("Подсветка игроков", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
+                  } else if (page == 1) {
+                      add("Скелет игроков", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
+                      add("Настройка рук  ›", () -> false, () -> minecraft.setScreen(new HandScreen()));
+                      add("Прицел  ›", () -> false, () -> minecraft.setScreen(new CrosshairScreen()));
+                      add("Auto Jump", () -> Extras.autoJump, () -> Extras.autoJump = !Extras.autoJump);
+                      add("Inventory Move", () -> Extras.inventoryMove, () -> Extras.inventoryMove = !Extras.inventoryMove);
+                  } else if (page == 2) {
+                      add("Прочность", () -> Hud.durability, () -> Hud.durability = !Hud.durability);
+                      add("No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
+                      add("Авто-броня", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
+                      add("Настройка брони  ›", () -> false, () -> minecraft.setScreen(new ArmorScreen()));
+                  } else if (page == 3) {
+                      add("Настроить авто  ›", () -> false, () -> minecraft.setScreen(new AutoScreen()));
+                      add("Цвет и толщина  ›", () -> false, () -> minecraft.setScreen(new ColorScreen()));
+                      add("KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
+                      add("Цели KillAura: " + Combat.targetModeName(), () -> false, () -> {
+                          Combat.targetMode = (Combat.targetMode + 1) % 3;
+                          rebuildWidgets();
+                      });
+                  } else if (page == 4) {
+                      add("Наведение головы", () -> Combat.aim, () -> Combat.aim = !Combat.aim);
+                      add("Цели наведения: " + Combat.aimModeName(), () -> false, () -> {
+                          Combat.aimMode = (Combat.aimMode + 1) % 3;
+                          rebuildWidgets();
+                      });
+                      add("Авто Шалкер", () -> Extras.autoShulker, () -> Extras.autoShulker = !Extras.autoShulker);
+                      add("Авто Кристалл", () -> Extras.autoCrystal, () -> Extras.autoCrystal = !Extras.autoCrystal);
+                  } else {
+                      add("Zoom", () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
+                      add("Настроить Zoom  ›", () -> false, () -> minecraft.setScreen(new DisplaySettingsScreen(true)));
+                      add("Растяжка экрана", () -> Extras.screenStretch, () -> Extras.screenStretch = !Extras.screenStretch);
+                      add("Размер растяжки  ›", () -> false, () -> minecraft.setScreen(new DisplaySettingsScreen(false)));
+                      add("Буст Урон", () -> Extras.attackSpeedBoost, () -> Extras.attackSpeedBoost = !Extras.attackSpeedBoost);
+                  }
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                  renderBackground(g);
+                  int panelW = Math.min(390, width - 24);
+                  int panelH = 300;
+                  int left = (width - panelW) / 2;
+                  int top = (height - panelH) / 2;
+                  g.fill(0, 0, width, height, 0x99050B18);
+                  g.fill(left - 2, top - 2, left + panelW + 2, top + panelH + 2, 0xFF526DFF);
+                  g.fill(left, top, left + panelW, top + panelH, 0xF0111B2E);
+                  g.fill(left, top, left + panelW, top + 4, 0xFF65D7FF);
+                  g.drawString(font, "HELPERMOD", left + 18, top + 16, 0xFFFFFFFF, false);
+                  g.drawString(font, "CLIENT  /  НАСТРОЙКИ", left + 18, top + 31, 0xFF8DA8C9, false);
+                  g.drawString(font, "РАЗДЕЛ " + (page + 1) + " / 6", left + panelW - 92, top + 22, 0xFF9FB8FF, false);
+
+                  int itemTop = top + 58;
+                  int itemH = 34;
+                  int gap = 7;
+                  for (int i = 0; i < entries.size(); i++) {
+                      MenuEntry e = entries.get(i);
+                      int y = itemTop + i * (itemH + gap);
+                      boolean hover = mouseX >= left + 16 && mouseX <= left + panelW - 16
+                              && mouseY >= y && mouseY <= y + itemH;
+                      int bg = hover ? 0xFF293B5D : 0xFF1B2942;
+                      g.fill(left + 16, y, left + panelW - 16, y + itemH, bg);
+                      g.fill(left + 16, y, left + 19, y + itemH, hover ? 0xFF6FE4FF : 0xFF526DFF);
+                      boolean toggle = e.label.indexOf("  ›") < 0
+                              && !e.label.startsWith("Цели ");
+                      String text = e.label;
+                      if (toggle) text += e.active.getAsBoolean() ? "   [ВКЛ]" : "   [ВЫКЛ]";
+                      int color = toggle && e.active.getAsBoolean() ? 0xFF73F0B0 : 0xFFE5EDFF;
+                      g.drawString(font, text, left + 29, y + 12, color, false);
+                      if (toggle) {
+                          int dot = e.active.getAsBoolean() ? 0xFF55E6A5 : 0xFF64748B;
+                          g.fill(left + panelW - 34, y + 13, left + panelW - 24, y + 23, dot);
+                      } else {
+                          g.drawString(font, "›", left + panelW - 31, y + 10, 0xFF78DFFF, false);
+                      }
+                  }
+
+                  int footerY = top + panelH - 43;
+                  g.fill(left + 16, footerY, left + panelW - 16, footerY + 1, 0xFF344765);
+                  g.drawCenteredString(font, "<  СТРАНИЦА " + (page + 1) + "  >", width / 2, footerY + 12, 0xFFB8CCFF);
+                  g.drawCenteredString(font, "ЛКМ — выбрать     ESC — закрыть", width / 2, top + panelH - 17, 0xFF8296B5);
+              }
+
+              @Override
+              public boolean mouseClicked(double mouseX, double mouseY, int button) {
+                  if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+                  int panelW = Math.min(390, width - 24);
+                  int left = (width - panelW) / 2;
+                  int top = (height - 300) / 2;
+                  int itemTop = top + 58;
+                  int itemH = 34;
+                  int gap = 7;
+                  for (int i = 0; i < entries.size(); i++) {
+                      int y = itemTop + i * (itemH + gap);
+                      if (mouseX >= left + 16 && mouseX <= left + panelW - 16
+                              && mouseY >= y && mouseY <= y + itemH) {
+                          entries.get(i).action.run();
+                          if (minecraft.screen == this) rebuildWidgets();
+                          return true;
+                      }
+                  }
+                  int footerY = top + 300 - 43;
+                  if (mouseY >= footerY && mouseY <= footerY + 28
+                          && mouseX >= left + 16 && mouseX <= left + panelW - 16) {
+                      page = (page + 1) % 6;
+                      rebuildWidgets();
+                      return true;
+                  }
+                  return super.mouseClicked(mouseX, mouseY, button);
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+          }
+
+          class DisplaySettingsScreen extends Screen {
+              private final boolean zoomSettings;
+              DisplaySettingsScreen(boolean zoomSettings) {
+                  super(Component.literal(zoomSettings ? "Настройка Zoom" : "Размер растяжки"));
+                  this.zoomSettings = zoomSettings;
+              }
+              @Override
+              protected void init() {
+                  int cx = width / 2 - 100;
+                  if (zoomSettings) {
+                      addRenderableWidget(Button.builder(Component.literal("Поле зрения Zoom: " + Extras.zoomFov), b -> {
+                          Extras.zoomFov = Extras.zoomFov <= 10 ? 110 : Extras.zoomFov - 10;
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 35, 200, 20).build());
+                      addRenderableWidget(Button.builder(Component.literal("Приблизить (+)"), b -> {
+                          Extras.zoomFov = Math.max(10, Extras.zoomFov - 5);
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 10, 98, 20).build());
+                      addRenderableWidget(Button.builder(Component.literal("Отдалить (-)"), b -> {
+                          Extras.zoomFov = Math.min(110, Extras.zoomFov + 5);
+                          rebuildWidgets();
+                      }).bounds(cx + 102, height / 2 - 10, 98, 20).build());
+                  } else {
+                      addRenderableWidget(Button.builder(Component.literal("Ширина: " + Extras.stretchWidth + "%"), b -> {
+                          Extras.stretchWidth = Extras.stretchWidth >= 200 ? 50 : Extras.stretchWidth + 10;
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 35, 200, 20).build());
+                      addRenderableWidget(Button.builder(Component.literal("Высота: " + Extras.stretchHeight + "%"), b -> {
+                          Extras.stretchHeight = Extras.stretchHeight >= 200 ? 50 : Extras.stretchHeight + 10;
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 10, 200, 20).build());
+                  }
+                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
+                      .bounds(cx, height / 2 + 25, 200, 20).build());
+              }
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                  renderBackground(g);
+                  super.render(g, mouseX, mouseY, partialTick);
+                  String note = zoomSettings ? "Меньше число = сильнее приближение" : "Настройки ширины и высоты (пока интерфейсные значения)";
+                  g.drawCenteredString(font, note, width / 2, height / 2 + 55, 0xFFFFFFFF);
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/OreRender.java)"
+          cat > src/main/java/com/example/helper/OreRender.java <<'EOF'
+          package com.example.helper;
+
+          import com.mojang.blaze3d.systems.RenderSystem;
+          import com.mojang.blaze3d.vertex.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.renderer.GameRenderer;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.tags.BlockTags;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RenderLevelStageEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import org.joml.Quaternionf;
+          import java.util.HashMap;
+          import java.util.Map;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class OreRender {
+              static boolean enabled = false;
+              static boolean players = false;
+              static boolean skeletons = false;
+              static final int[] COLORS = {0xFFFFFF, 0xFF0000, 0x00FF00, 0x3366FF, 0xFFFF00, 0x00FFFF, 0xFF33FF, 0xFF8800, 0x000000};
+              static final String[] COLOR_NAMES = {"Белый", "Красный", "Зелёный", "Синий", "Жёлтый", "Голубой", "Розовый", "Оранжевый", "Чёрный"};
+              static int boneColor = 0;
+              static int boxColor = 6;
+              static int width = 1;
+              private static final org.joml.Vector3f up = new org.joml.Vector3f();
+              private static final org.joml.Vector3f side = new org.joml.Vector3f();
+              private static final Map<BlockPos, Integer> ores = new HashMap<>();
+              private static int timer = 0;
+
+              private static int color(BlockState s) {
+                  if (s.is(BlockTags.DIAMOND_ORES)) return 0x00FFFF;
+                  if (s.is(BlockTags.EMERALD_ORES)) return 0x00FF00;
+                  if (s.is(BlockTags.GOLD_ORES)) return 0xFFFF00;
+                  if (s.is(BlockTags.IRON_ORES)) return 0xFFCCAA;
+                  if (s.is(BlockTags.REDSTONE_ORES)) return 0xFF0000;
+                  if (s.is(BlockTags.LAPIS_ORES)) return 0x3366FF;
+                  if (s.is(BlockTags.COPPER_ORES)) return 0xFF8800;
+                  if (s.is(BlockTags.COAL_ORES)) return 0x777777;
+                  if (s.is(Blocks.ANCIENT_DEBRIS)) return 0xAA55FF;
+                  return -1;
+              }
+
+              private static void stickman(BufferBuilder b, net.minecraft.world.entity.player.Player p, double cx, double cy, double cz) {
+                  var pos = p.position();
+                  float x = (float) (pos.x - cx), y = (float) (pos.y - cy), z = (float) (pos.z - cz);
+                  double yaw = Math.toRadians(p.yBodyRot);
+                  float rx = (float) Math.cos(yaw), rz = (float) Math.sin(yaw);
+                  float h = p.isCrouching() ? 0.83f : 1f;
+                  // пары точек: {вбок, высота, вбок, высота}
+                  float[][] bones = {
+                      {0, 0.75f, 0, 1.4f}, {-0.3f, 1.35f, 0.3f, 1.35f}, {-0.3f, 1.35f, -0.38f, 0.75f}, {0.3f, 1.35f, 0.38f, 0.75f},
+                      {-0.15f, 0.75f, 0.15f, 0.75f}, {-0.15f, 0.75f, -0.15f, 0}, {0.15f, 0.75f, 0.15f, 0}
+                  };
+                  for (float[] l : bones) {
+                      line(b, x + rx * l[0], y + h * l[1], z + rz * l[0], x + rx * l[2], y + h * l[3], z + rz * l[2], COLORS[boneColor]);
+                  }
+                  for (int i = 0; i < 12; i++) {
+                      double a = i * Math.PI / 6, n = (i + 1) * Math.PI / 6;
+                      float a1 = (float) Math.cos(a) * 0.22f, a2 = (float) Math.cos(n) * 0.22f;
+                      line(b, x + rx * a1, y + h * 1.62f + (float) Math.sin(a) * 0.22f, z + rz * a1,
+                              x + rx * a2, y + h * 1.62f + (float) Math.sin(n) * 0.22f, z + rz * a2, COLORS[boneColor]);
+                  }
+              }
+
+              private static void line(BufferBuilder b, float x1, float y1, float z1, float x2, float y2, float z2, int col) {
+                  // толщина: несколько линий со сдвигом примерно в 1 пиксель
+                  float unit = 1.4f / Minecraft.getInstance().getWindow().getHeight();
+                  float d1 = unit * (float) Math.sqrt(x1 * x1 + y1 * y1 + z1 * z1);
+                  float d2 = unit * (float) Math.sqrt(x2 * x2 + y2 * y2 + z2 * z2);
+                  for (int i = 0; i < width; i++) {
+                      for (org.joml.Vector3f v : new org.joml.Vector3f[] {up, side}) {
+                          b.addVertex(x1 + v.x * d1 * i, y1 + v.y * d1 * i, z1 + v.z * d1 * i).setColor(0xFF000000 | col);
+                          b.addVertex(x2 + v.x * d2 * i, y2 + v.y * d2 * i, z2 + v.z * d2 * i).setColor(0xFF000000 | col);
+                          if (i == 0) break;
+                      }
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || !enabled || ++timer < 40) return;
+                  timer = 0;
+                  var mc = Minecraft.getInstance();
+                  ores.clear();
+                  if (mc.player == null || mc.level == null) return;
+                  BlockPos c = mc.player.blockPosition();
+                  for (BlockPos pos : BlockPos.betweenClosed(c.offset(-12, -12, -12), c.offset(12, 12, 12))) {
+                      int col = color(mc.level.getBlockState(pos));
+                      if (col >= 0) ores.put(pos.immutable(), col);
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onRender(RenderLevelStageEvent event) {
+                  if ((!enabled && !players && !skeletons) || event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+                  var camera = event.getCamera();
+                  var cam = camera.getPosition();
+                  camera.rotation().transform(up.set(0, 1, 0));
+                  camera.rotation().transform(side.set(1, 0, 0));
+                  var stack = RenderSystem.getModelViewStack();
+                  stack.pushMatrix();
+                  stack.identity();
+                  stack.rotate(camera.rotation().conjugate(new Quaternionf()));
+                  RenderSystem.applyModelViewMatrix();
+                  RenderSystem.disableDepthTest();
+                  RenderSystem.setShader(GameRenderer::getPositionColorShader);
+                  BufferBuilder b = Tesselator.getInstance().begin(VertexFormat.Mode.DEBUG_LINES, DefaultVertexFormat.POSITION_COLOR);
+                  var mc = Minecraft.getInstance();
+                  if (mc.level == null) { stack.popMatrix(); RenderSystem.applyModelViewMatrix(); RenderSystem.enableDepthTest(); return; }
+                  int count = enabled ? ores.size() : 0;
+                  for (var e : mc.level.entitiesForRendering()) {
+                      if (skeletons && e instanceof net.minecraft.world.entity.player.Player pl && !pl.isSpectator()
+                              && (pl != mc.player || !mc.options.getCameraType().isFirstPerson())) {
+                          stickman(b, pl, cam.x, cam.y, cam.z);
+                          count++;
+                      }
+                      int col = -1;
+                      if (players && e instanceof net.minecraft.world.entity.player.Player && e != mc.player && !e.isSpectator()) col = COLORS[boxColor];
+                      if (col < 0) continue;
+                      var box = e.getBoundingBox();
+                      float[] xs = {(float) (box.minX - cam.x), (float) (box.maxX - cam.x)};
+                      float[] ys = {(float) (box.minY - cam.y), (float) (box.maxY - cam.y)};
+                      float[] zs = {(float) (box.minZ - cam.z), (float) (box.maxZ - cam.z)};
+                      for (int i = 0; i < 8; i++) {
+                          for (int bit = 1; bit <= 4; bit *= 2) {
+                              if ((i & bit) != 0) continue;
+                              int j = i | bit;
+                              line(b, xs[i & 1], ys[i >> 1 & 1], zs[i >> 2 & 1], xs[j & 1], ys[j >> 1 & 1], zs[j >> 2 & 1], col);
+                          }
+                      }
+                      count++;
+                  }
+                  if (enabled) ores.forEach((pos, col) -> {
+                      float x = (float) (pos.getX() - cam.x), y = (float) (pos.getY() - cam.y), z = (float) (pos.getZ() - cam.z);
+                      for (int i = 0; i < 8; i++) {
+                          for (int bit = 1; bit <= 4; bit *= 2) {
+                              if ((i & bit) != 0) continue;
+                              int j = i | bit;
+                              line(b, x + (i & 1), y + (i >> 1 & 1), z + (i >> 2 & 1),
+                                      x + (j & 1), y + (j >> 1 & 1), z + (j >> 2 & 1), col);
+                          }
+                      }
+                  });
+                  if (count > 0) BufferUploader.drawWithShader(b.buildOrThrow());
+                  RenderSystem.enableDepthTest();
+                  stack.popMatrix();
+                  RenderSystem.applyModelViewMatrix();
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/HandRender.java)"
+          cat > src/main/java/com/example/helper/HandRender.java <<'EOF'
+          package com.example.helper;
+
+          import com.mojang.blaze3d.vertex.PoseStack;
+          import com.mojang.math.Axis;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RenderHandEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import org.joml.Matrix3f;
+          import org.joml.Matrix4f;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class HandRender {
+              // X, Y, размер, поворот
+              static final double[] DEFAULTS = {0, 0, 1, 0};
+              static double[] v = DEFAULTS.clone();
+              private static PoseStack last;
+              private static final Matrix4f base = new Matrix4f();
+              private static final Matrix3f baseNormal = new Matrix3f();
+
+              @SubscribeEvent
+              public static void onHand(RenderHandEvent event) {
+                  PoseStack pose = event.getPoseStack();
+                  if (pose != last) {
+                      last = pose;
+                      base.set(pose.last().pose());
+                      baseNormal.set(pose.last().normal());
+                  } else {
+                      pose.last().pose().set(base);
+                      pose.last().normal().set(baseNormal);
+                  }
+                  float side = event.getHand() == InteractionHand.MAIN_HAND ? 1 : -1;
+                  float px = side * 0.56f, py = -0.52f, pz = -0.72f;
+                  float size = (float) v[2];
+                  pose.translate(px + side * v[0], py + v[1], pz);
+                  pose.mulPose(Axis.ZP.rotationDegrees(side * (float) v[3]));
+                  pose.scale(size, size, size);
+                  pose.translate(-px, -py, -pz);
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/HandScreen.java)"
+          cat > src/main/java/com/example/helper/HandScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.AbstractSliderButton;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class HandScreen extends Screen {
+              public HandScreen() {
+                  super(Component.literal("Настройка рук"));
+              }
+
+              @Override
+              protected void init() {
+                  slider(0, "Влево-вправо", -1, 1);
+                  slider(1, "Вверх-вниз", -1, 1);
+                  slider(2, "Размер", 0.2, 2);
+                  slider(3, "Поворот", -180, 180);
+                  addRenderableWidget(Button.builder(Component.literal("Сбросить"), b -> {
+                      HandRender.v = HandRender.DEFAULTS.clone();
+                      rebuildWidgets();
+                  }).bounds(width / 2 - 100, 108, 98, 20).build());
+                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
+                          .bounds(width / 2 + 2, 108, 98, 20).build());
+              }
+
+              private void slider(int i, String name, double min, double max) {
+                  double start = (HandRender.v[i] - min) / (max - min);
+                  addRenderableWidget(new AbstractSliderButton(width / 2 - 100, 10 + i * 23, 200, 20, Component.empty(), start) {
+                      { updateMessage(); }
+
+                      @Override
+                      protected void updateMessage() {
+                          setMessage(Component.literal(name + ": " + String.format("%.2f", min + value * (max - min))));
+                      }
+
+                      @Override
+                      protected void applyValue() {
+                          HandRender.v[i] = min + value * (max - min);
+                      }
+                  });
+              }
+
+              @Override
+              public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+                  // без размытия, чтобы руки было видно
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/Crosshair.java)"
+          cat > src/main/java/com/example/helper/Crosshair.java <<'EOF'
+          package com.example.helper;
+
+          import com.mojang.blaze3d.platform.NativeImage;
+          import com.mojang.blaze3d.systems.RenderSystem;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import java.io.File;
+          import java.io.FileInputStream;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Crosshair {
+              static final String[] STYLES = {"Обычный", "Точка", "С зазором", "Круг", "Квадрат", "Своя PNG"};
+              static int style = 0;
+              static int size = 9;
+              static String fileName = "нет файла";
+              private static ResourceLocation texture;
+
+              static void load(File file) {
+                  var mc = Minecraft.getInstance();
+                  try (var in = new FileInputStream(file)) {
+                      texture = mc.getTextureManager().register("helpermod_cross", new DynamicTexture(NativeImage.read(in)));
+                      fileName = file.getName();
+                      style = 5;
+                  } catch (Exception e) {
+                      fileName = "ошибка чтения";
+                  }
+              }
+
+              static void draw(GuiGraphics g, int cx, int cy) {
+                  int r = size / 2;
+                  int c = 0xFFFFFFFF;
+                  if (style == 1) {
+                      int d = Math.max(1, size / 8);
+                      g.fill(cx - d, cy - d, cx + d, cy + d, c);
+                  } else if (style == 3) {
+                      for (int a = 0; a < 360; a += 4) {
+                          int x = cx + (int) Math.round(Math.cos(Math.toRadians(a)) * r);
+                          int y = cy + (int) Math.round(Math.sin(Math.toRadians(a)) * r);
+                          g.fill(x, y, x + 1, y + 1, c);
+                      }
+                  } else if (style == 4) {
+                      g.renderOutline(cx - r, cy - r, r * 2 + 1, r * 2 + 1, c);
+                  } else if (style == 5 && texture != null) {
+                      RenderSystem.enableBlend();
+                      g.blit(texture, cx - r, cy - r, 0, 0, size, size, size, size);
+                  } else {
+                      int gap = style == 2 ? Math.max(2, r / 2) : 0;
+                      g.fill(cx - r, cy, cx - gap, cy + 1, c);
+                      g.fill(cx + gap + 1, cy, cx + r + 1, cy + 1, c);
+                      g.fill(cx, cy - r, cx + 1, cy - gap, c);
+                      g.fill(cx, cy + gap + 1, cx + 1, cy + r + 1, c);
+                      if (gap == 0) g.fill(cx, cy, cx + 1, cy + 1, c);
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onFrame(TickEvent.RenderTickEvent event) {
+                  var mc = Minecraft.getInstance();
+                  if (event.phase != TickEvent.Phase.END || mc.player == null || mc.screen != null
+                          || mc.options.hideGui || !mc.options.getCameraType().isFirstPerson()) return;
+                  var stack = RenderSystem.getModelViewStack();
+                  stack.pushMatrix();
+                  stack.identity();
+                  stack.translate(0, 0, -11000);
+                  RenderSystem.applyModelViewMatrix();
+                  var g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
+                  draw(g, g.guiWidth() / 2, g.guiHeight() / 2);
+                  g.flush();
+                  stack.popMatrix();
+                  RenderSystem.applyModelViewMatrix();
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/CrosshairScreen.java)"
+          cat > src/main/java/com/example/helper/CrosshairScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.AbstractSliderButton;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class CrosshairScreen extends Screen {
+              public CrosshairScreen() {
+                  super(Component.literal("Прицел"));
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 100;
+                  addRenderableWidget(Button.builder(Component.literal("Вид: " + Crosshair.STYLES[Crosshair.style]), b -> {
+                      Crosshair.style = (Crosshair.style + 1) % Crosshair.STYLES.length;
+                      rebuildWidgets();
+                  }).bounds(x, 10, 200, 20).build());
+                  addRenderableWidget(new AbstractSliderButton(x, 33, 200, 20, Component.empty(), (Crosshair.size - 5) / 59.0) {
+                      { updateMessage(); }
+
+                      @Override
+                      protected void updateMessage() {
+                          setMessage(Component.literal("Размер: " + (5 + (int) (value * 59))));
+                      }
+
+                      @Override
+                      protected void applyValue() {
+                          Crosshair.size = 5 + (int) (value * 59);
+                      }
+                  });
+                  addRenderableWidget(Button.builder(Component.literal("PNG: " + Crosshair.fileName), b -> {
+                      minecraft.setScreen(new FileScreen(new java.io.File("/storage/emulated/0/Download")));
+                  }).bounds(x, 56, 200, 20).build());
+                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
+                          .bounds(x, 79, 200, 20).build());
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+                  super.render(g, mouseX, mouseY, delta);
+                  Crosshair.draw(g, width / 2, 140);
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/Hud.java)"
+          cat > src/main/java/com/example/helper/Hud.java <<'EOF'
+          package com.example.helper;
+
+          import com.mojang.blaze3d.systems.RenderSystem;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.world.entity.EquipmentSlot;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.WeakHashMap;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Hud {
+              static boolean damage = false;
+              static boolean durability = false;
+              private static final Map<LivingEntity, Float> health = new WeakHashMap<>();
+              private static final List<Hit> hits = new ArrayList<>();
+
+              private record Hit(String text, long until) {}
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END) return;
+                  var mc = Minecraft.getInstance();
+                  if (!damage || mc.level == null || mc.player == null) {
+                      health.clear();
+                      hits.clear();
+                      return;
+                  }
+                  for (var e : mc.level.entitiesForRendering()) {
+                      if (!(e instanceof LivingEntity living) || living.distanceTo(mc.player) > 16) continue;
+                      float now = living.getHealth();
+                      Float old = health.put(living, now);
+                      if (old != null && now < old) {
+                          hits.add(new Hit(String.format("%s: -%.1f (HP %.1f)", living.getName().getString(), old - now, now),
+                                  System.currentTimeMillis() + 3000));
+                          if (hits.size() > 5) hits.remove(0);
+                      }
+                  }
+                  hits.removeIf(h -> h.until() < System.currentTimeMillis());
+              }
+
+              @SubscribeEvent
+              public static void onFrame(TickEvent.RenderTickEvent event) {
+                  var mc = Minecraft.getInstance();
+                  if (event.phase != TickEvent.Phase.END || mc.player == null || mc.screen != null
+                          || mc.options.hideGui || (!damage && !durability)) return;
+                  var stack = RenderSystem.getModelViewStack();
+                  stack.pushMatrix();
+                  stack.identity();
+                  stack.translate(0, 0, -11000);
+                  RenderSystem.applyModelViewMatrix();
+                  var g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
+                  if (damage) {
+                      int y = g.guiHeight() / 2 + 20;
+                      for (Hit h : hits) {
+                          g.drawString(mc.font, h.text(), g.guiWidth() / 2 + 10, y, 0xFF5555);
+                          y += 10;
+                      }
+                  }
+                  if (durability) {
+                      int y = g.guiHeight() / 2 - 45;
+                      y = item(g, mc.player.getItemBySlot(EquipmentSlot.HEAD), y);
+                      y = item(g, mc.player.getItemBySlot(EquipmentSlot.CHEST), y);
+                      y = item(g, mc.player.getItemBySlot(EquipmentSlot.LEGS), y);
+                      y = item(g, mc.player.getItemBySlot(EquipmentSlot.FEET), y);
+                      item(g, mc.player.getMainHandItem(), y);
+                  }
+                  g.flush();
+                  stack.popMatrix();
+                  RenderSystem.applyModelViewMatrix();
+              }
+
+              private static int item(GuiGraphics g, ItemStack s, int y) {
+                  if (s.isEmpty() || !s.isDamageableItem()) return y;
+                  int left = s.getMaxDamage() - s.getDamageValue();
+                  int color = left * 4 < s.getMaxDamage() ? 0xFF5555 : 0x55FF55;
+                  g.renderItem(s, 4, y);
+                  g.drawString(Minecraft.getInstance().font, left + "/" + s.getMaxDamage(), 24, y + 4, color);
+                  return y + 18;
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/FileScreen.java)"
+          cat > src/main/java/com/example/helper/FileScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+          import java.io.File;
+          import java.util.Arrays;
+
+          public class FileScreen extends Screen {
+              private final File dir;
+              private int page = 0;
+
+              public FileScreen(File dir) {
+                  super(Component.literal("Файлы"));
+                  this.dir = dir;
+              }
+
+              @Override
+              protected void init() {
+                  File[] list = dir.listFiles(f -> !f.getName().startsWith(".")
+                          && (f.isDirectory() || f.getName().toLowerCase().endsWith(".png")));
+                  if (list == null) list = new File[0];
+                  Arrays.sort(list);
+                  int pages = Math.max(1, (list.length + 3) / 4);
+                  int x = width / 2 - 100;
+                  for (int i = 0; i < 4 && page * 4 + i < list.length; i++) {
+                      File f = list[page * 4 + i];
+                      add(x, 10 + i * 23, 200, (f.isDirectory() ? "[Папка] " : "") + f.getName(), () -> {
+                          if (f.isDirectory()) {
+                              minecraft.setScreen(new FileScreen(f));
+                          } else {
+                              Crosshair.load(f);
+                              minecraft.setScreen(new CrosshairScreen());
+                          }
+                      });
+                  }
+                  add(x, 108, 98, "Вверх", () -> {
+                      if (dir.getParentFile() != null) minecraft.setScreen(new FileScreen(dir.getParentFile()));
+                  });
+                  add(x + 102, 108, 98, "Ещё " + (page + 1) + "/" + pages, () -> {
+                      page = (page + 1) % pages;
+                      rebuildWidgets();
+                  });
+                  add(x, 131, 200, "Назад", () -> minecraft.setScreen(new CrosshairScreen()));
+              }
+
+              private void add(int x, int y, int w, String text, Runnable r) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> r.run()).bounds(x, y, w, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/Extras.java)"
+          cat > src/main/java/com/example/helper/Extras.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.Items;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+          import net.minecraft.world.entity.ai.attributes.Attributes;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RenderBlockScreenEffectEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Extras {
+              static boolean noFire = false;
+              static boolean autoArmor = false;
+              static boolean autoJump = false;
+              static boolean inventoryMove = false;
+              static boolean autoShulker = false;
+              static boolean autoCrystal = false;
+              static boolean zoom = false;
+              static boolean screenStretch = false;
+              static boolean attackSpeedBoost = false;
+              static int zoomFov = 25;
+              static int stretchWidth = 100;
+              static int stretchHeight = 100;
+              private static float savedFov = -1;
+              private static final ResourceLocation ATTACK_BOOST_ID = ResourceLocation.fromNamespaceAndPath("helpermod", "attack_speed_boost");
+              static final String[] PARTS = {"helmet", "chestplate", "leggings", "boots"};
+              static final String[] NAMES = {"Шлем", "Нагрудник", "Поножи", "Ботинки"};
+              static final String[] MATS = {"netherite", "diamond", "iron", "chainmail", "golden", "leather"};
+              static final String[] MAT_NAMES = {"Выкл", "Лучшая", "Незерит", "Алмаз", "Железо", "Кольчуга", "Золото", "Кожа"};
+              static final int[] choice = {1, 1, 1, 1};
+              private static int timer = 0;
+
+              @SubscribeEvent
+              public static void onOverlay(RenderBlockScreenEffectEvent event) {
+                  if (noFire && event.getOverlayType() == RenderBlockScreenEffectEvent.OverlayType.FIRE) event.setCanceled(true);
+              }
+
+              // чем меньше число, тем выше приоритет; 99 = не подходит
+              private static int rank(ItemStack s, int part) {
+                  if (s.isEmpty()) return 99;
+                  String id = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+                  for (int m = 0; m < MATS.length; m++) {
+                      if (id.equals(MATS[m] + "_" + PARTS[part])) {
+                          if (choice[part] == 1) return m;
+                          return m == choice[part] - 2 ? 0 : 99;
+                      }
+                  }
+                  return 99;
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END) return;
+                  var mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null) return;
+                  if (inventoryMove && mc.screen instanceof AbstractContainerScreen<?>) {
+                      player.input.forwardImpulse = (mc.options.keyUp.isDown() ? 1.0F : 0.0F)
+                              - (mc.options.keyDown.isDown() ? 1.0F : 0.0F);
+                      player.input.leftImpulse = (mc.options.keyLeft.isDown() ? 1.0F : 0.0F)
+                              - (mc.options.keyRight.isDown() ? 1.0F : 0.0F);
+                      player.input.jumping = mc.options.keyJump.isDown();
+                  }
+                  var attackSpeed = player.getAttribute(Attributes.ATTACK_SPEED);
+                  if (attackSpeed != null) {
+                      if (attackSpeedBoost && !attackSpeed.hasModifier(ATTACK_BOOST_ID)) {
+                          attackSpeed.addTransientModifier(new AttributeModifier(ATTACK_BOOST_ID, 4.0, AttributeModifier.Operation.ADD_VALUE));
+                      } else if (!attackSpeedBoost && attackSpeed.hasModifier(ATTACK_BOOST_ID)) {
+                          attackSpeed.removeModifier(ATTACK_BOOST_ID);
+                      }
+                  }
+                  if (autoJump && player.onGround() && player.input != null && player.input.forwardImpulse > 0) player.jumpFromGround();
+                  if (zoom) {
+                      if (savedFov < 0) savedFov = mc.options.fov().get();
+                      mc.options.fov().set(zoomFov);
+                  } else if (savedFov >= 0) {
+                      mc.options.fov().set((int) savedFov);
+                      savedFov = -1;
+                  }
+                  if (autoCrystal && player.containerMenu == player.inventoryMenu) {
+                      for (int i = 0; i < 9; i++) {
+                          if (player.getInventory().getItem(i).is(Items.END_CRYSTAL)) { player.getInventory().selected = i; break; }
+                      }
+                      if (!player.getMainHandItem().is(Items.END_CRYSTAL)) {
+                          for (int i = 9; i < 36; i++) {
+                              if (player.getInventory().getItem(i).is(Items.END_CRYSTAL)) {
+                                  mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, i, player.getInventory().selected, ClickType.SWAP, player);
+                                  break;
+                              }
+                          }
+                      }
+                  }
+                  if (autoShulker && mc.screen instanceof net.minecraft.client.gui.screens.inventory.ShulkerBoxScreen
+                          && player.containerMenu != player.inventoryMenu && player.containerMenu.slots.size() >= 63) {
+                      // Move player inventory stacks into the currently open shulker using normal quick-move clicks.
+                      int firstPlayerSlot = player.containerMenu.slots.size() - 36;
+                      for (int i = player.containerMenu.slots.size() - 1; i >= firstPlayerSlot; i--) {
+                          if (!player.containerMenu.getSlot(i).getItem().isEmpty())
+                              mc.gameMode.handleInventoryMouseClick(player.containerMenu.containerId, i, 0, ClickType.QUICK_MOVE, player);
+                      }
+                  }
+                  if (!autoArmor || ++timer < 10) return;
+                  timer = 0;
+                  if (player == null || player.isSpectator() || player.containerMenu != player.inventoryMenu
+                          || !player.inventoryMenu.getCarried().isEmpty()) return;
+                  for (int part = 0; part < 4; part++) {
+                      if (choice[part] == 0) continue;
+                      ItemStack worn = player.inventoryMenu.getSlot(5 + part).getItem();
+                      if (worn.is(Items.ELYTRA)) continue;
+                      int best = rank(worn, part), from = -1;
+                      for (int slot = 9; slot < 45; slot++) {
+                          int r = rank(player.inventoryMenu.getSlot(slot).getItem(), part);
+                          if (r < best) {
+                              best = r;
+                              from = slot;
+                          }
+                      }
+                      if (from >= 0) {
+                          int id = player.inventoryMenu.containerId;
+                          for (int target : new int[] {from, 5 + part, from}) {
+                              mc.gameMode.handleInventoryMouseClick(id, target, 0, ClickType.PICKUP, player);
+                          }
+                          return;
+                      }
+                  }
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/ArmorScreen.java)"
+          cat > src/main/java/com/example/helper/ArmorScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class ArmorScreen extends Screen {
+              public ArmorScreen() {
+                  super(Component.literal("Броня"));
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 100;
+                  for (int i = 0; i < 4; i++) {
+                      int part = i;
+                      addRenderableWidget(Button.builder(Component.literal(Extras.NAMES[i] + ": " + Extras.MAT_NAMES[Extras.choice[i]]), b -> {
+                          Extras.choice[part] = (Extras.choice[part] + 1) % Extras.MAT_NAMES.length;
+                          rebuildWidgets();
+                      }).bounds(x, 10 + i * 23, 200, 20).build());
+                  }
+                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
+                          .bounds(x, 108, 200, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/AutoHand.java)"
+          cat > src/main/java/com/example/helper/AutoHand.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class AutoHand {
+              static final String[] NAMES = {"Выкл", "Яблоко", "Зол. яблоко", "Чар. яблоко", "Хлеб", "Стейк",
+                      "Зол. морковь", "Меч", "Топор", "Кирка", "Лопата", "Лук", "Арбалет", "Трезубец",
+                      "Щит", "Тотем", "Факел", "Эндер-жемчуг"};
+              private static final String[] IDS = {"", "apple", "golden_apple", "enchanted_golden_apple", "bread", "cooked_beef",
+                      "golden_carrot", "_sword", "_axe", "_pickaxe", "_shovel", "bow", "crossbow", "trident",
+                      "shield", "totem_of_undying", "torch", "ender_pearl"};
+              private static final String[] MATS = {"netherite", "diamond", "iron", "stone", "golden", "wooden"};
+              static int right = 0;
+              static int left = 0;
+              static int slot = 0;
+              private static int timer = 0;
+
+              private static int rank(ItemStack s, int choice) {
+                  if (s.isEmpty()) return 99;
+                  String id = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+                  String want = IDS[choice];
+                  if (!want.startsWith("_")) return id.equals(want) ? 0 : 99;
+                  for (int m = 0; m < MATS.length; m++) {
+                      if (id.equals(MATS[m] + want)) return m;
+                  }
+                  return 99;
+              }
+
+              // target: номер слота меню, button: куда менять (0-8 панель, 40 левая рука)
+              private static boolean put(Minecraft mc, int choice, int target, int button) {
+                  var menu = mc.player.inventoryMenu;
+                  if (choice == 0 || rank(menu.getSlot(target).getItem(), choice) < 99) return false;
+                  int best = 99, from = -1;
+                  for (int i = 9; i < 45; i++) {
+                      int r = rank(menu.getSlot(i).getItem(), choice);
+                      if (i != target && r < best) {
+                          best = r;
+                          from = i;
+                      }
+                  }
+                  if (from < 0) return false;
+                  mc.gameMode.handleInventoryMouseClick(menu.containerId, from, button, ClickType.SWAP, mc.player);
+                  return true;
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || ++timer < 10) return;
+                  timer = 0;
+                  var mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null || player.isSpectator() || player.containerMenu != player.inventoryMenu
+                          || !player.inventoryMenu.getCarried().isEmpty()) return;
+                  if (put(mc, right, 36 + slot, slot)) return;
+                  if (!ClientEvents.autoTotem) put(mc, left, 45, 40);
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/AutoScreen.java)"
+          cat > src/main/java/com/example/helper/AutoScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class AutoScreen extends Screen {
+              private boolean leftHand = false;
+
+              public AutoScreen() {
+                  super(Component.literal("Настроить авто"));
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 150;
+                  int current = leftHand ? AutoHand.left : AutoHand.right;
+                  for (int i = 0; i < AutoHand.NAMES.length; i++) {
+                      int item = i;
+                      String text = (i == current ? "> " : "") + AutoHand.NAMES[i];
+                      add(x + i % 3 * 101, 8 + i / 3 * 22, 98, text, () -> {
+                          if (leftHand) {
+                              AutoHand.left = item;
+                          } else {
+                              AutoHand.right = item;
+                              AutoHand.slot = minecraft.player.getInventory().selected;
+                          }
+                          rebuildWidgets();
+                      });
+                  }
+                  add(x, 144, 149, leftHand ? "Рука: левая" : "Рука: правая", () -> {
+                      leftHand = !leftHand;
+                      rebuildWidgets();
+                  });
+                  add(x + 151, 144, 149, "Назад", () -> minecraft.setScreen(new MenuScreen()));
+              }
+
+              private void add(int x, int y, int w, String text, Runnable r) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> r.run()).bounds(x, y, w, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/ColorScreen.java)"
+          cat > src/main/java/com/example/helper/ColorScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class ColorScreen extends Screen {
+              public ColorScreen() {
+                  super(Component.literal("Цвет и толщина"));
+              }
+
+              @Override
+              protected void init() {
+                  int n = OreRender.COLORS.length;
+                  add(0, "Скелет: " + OreRender.COLOR_NAMES[OreRender.boneColor], () -> OreRender.boneColor = (OreRender.boneColor + 1) % n);
+                  add(1, "Обводка: " + OreRender.COLOR_NAMES[OreRender.boxColor], () -> OreRender.boxColor = (OreRender.boxColor + 1) % n);
+                  add(2, "Толщина: " + OreRender.width + " px", () -> OreRender.width = OreRender.width % 3 + 1);
+                  add(3, "Назад", () -> minecraft.setScreen(new MenuScreen()));
+              }
+
+              private void add(int i, String text, Runnable r) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> {
+                      r.run();
+                      if (minecraft.screen == this) rebuildWidgets();
+                  }).bounds(width / 2 - 100, 40 + i * 24, 200, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/Combat.java)"
+          cat > src/main/java/com/example/helper/Combat.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.entity.monster.Enemy;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Combat {
+              static boolean aura = false;
+              static boolean aim = false;
+              // 0 = players, 1 = mobs, 2 = all
+              static int targetMode = 0;
+              static int aimMode = 0;
+              static String targetModeName() { return new String[]{"Игроки", "Мобы", "Все"}[targetMode]; }
+              static String aimModeName() { return new String[]{"Игроки", "Мобы", "Все"}[aimMode]; }
+
+              private static boolean matches(LivingEntity e, Player self, int mode) {
+                  boolean isPlayer = e instanceof Player && e != self;
+                  boolean isMob = e instanceof Enemy;
+                  return mode == 2 ? (isPlayer || isMob) : mode == 0 ? isPlayer : isMob;
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || (!aura && !aim)) return;
+                  var mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null || mc.level == null || mc.screen != null || player.isSpectator()
+                          || !player.isAlive() || player.isUsingItem()) return;
+
+                  LivingEntity aimTarget = null;
+                  LivingEntity attackTarget = null;
+                  float aimNearest = 32.0f;
+                  float attackNearest = 5.0f;
+                  for (var e : mc.level.entitiesForRendering()) {
+                      if (!(e instanceof LivingEntity living) || !living.isAlive() || living.isSpectator()
+                              || !player.hasLineOfSight(living)) continue;
+                      float distance = player.distanceTo(living);
+                      if (aim && matches(living, player, aimMode) && distance < aimNearest) {
+                          aimTarget = living;
+                          aimNearest = distance;
+                      }
+                      if (aura && matches(living, player, targetMode) && distance < attackNearest) {
+                          attackTarget = living;
+                          attackNearest = distance;
+                      }
+                  }
+                  if (aimTarget != null) {
+                      var d = aimTarget.getEyePosition().subtract(player.getEyePosition());
+                      float yaw = (float) Math.toDegrees(Math.atan2(d.z, d.x)) - 90;
+                      float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z)));
+                      player.setYRot(player.getYRot() + net.minecraft.util.Mth.wrapDegrees(yaw - player.getYRot()) * 0.3f);
+                      player.setXRot(player.getXRot() + (pitch - player.getXRot()) * 0.3f);
+                  }
+                  if (attackTarget != null && attackNearest <= 3.5f && player.getAttackStrengthScale(0) >= 1) {
+                      mc.gameMode.attack(player, attackTarget);
+                      player.swing(InteractionHand.MAIN_HAND);
+                  }
+              }
+          }
+          EOF
+          mkdir -p src/main/resources/assets/minecraft/textures/gui/sprites/hud
+          echo iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAAEUlEQVR4nGNgGAWjYBQMIgAAA5MAAZrvkucAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helpermod
+          path: build/libs/*.jar
