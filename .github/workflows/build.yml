@@ -209,7 +209,7 @@ jobs:
 
               @Override
               public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-                  renderBackground(g);
+                  renderBackground(g, mouseX, mouseY, partialTick);
                   int panelW = Math.min(390, width - 24);
                   int panelH = 300;
                   int left = (width - panelW) / 2;
@@ -324,7 +324,7 @@ jobs:
               }
               @Override
               public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-                  renderBackground(g);
+                  renderBackground(g, mouseX, mouseY, partialTick);
                   super.render(g, mouseX, mouseY, partialTick);
                   String note = zoomSettings ? "Меньше число = сильнее приближение" : "Настройки ширины и высоты (пока интерфейсные значения)";
                   g.drawCenteredString(font, note, width / 2, height / 2 + 55, 0xFFFFFFFF);
