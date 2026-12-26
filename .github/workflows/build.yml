@@ -128,7 +128,6 @@ jobs:
           package com.example.helper;
 
           import net.minecraft.client.gui.GuiGraphics;
-          import net.minecraft.client.gui.components.Button;
           import net.minecraft.client.gui.screens.Screen;
           import net.minecraft.network.chat.Component;
           import net.minecraft.world.effect.MobEffects;
@@ -139,15 +138,21 @@ jobs:
           public class MenuScreen extends Screen {
               private static int page = 0;
               private final List<MenuEntry> entries = new ArrayList<>();
+              private static final String[] PAGES = {
+                  "Combat", "Visuals", "Player", "Armor", "Utility", "Display"
+              };
 
               private static class MenuEntry {
                   final String label;
                   final BooleanSupplier active;
                   final Runnable action;
-                  MenuEntry(String label, BooleanSupplier active, Runnable action) {
+                  final boolean toggle;
+
+                  MenuEntry(String label, BooleanSupplier active, Runnable action, boolean toggle) {
                       this.label = label;
                       this.active = active;
                       this.action = action;
+                      this.toggle = toggle;
                   }
               }
 
@@ -155,128 +160,177 @@ jobs:
                   super(Component.literal("HelperMod"));
               }
 
-              private void add(String label, BooleanSupplier active, Runnable action) {
-                  entries.add(new MenuEntry(label, active, action));
+              private void addToggle(String label, BooleanSupplier active, Runnable action) {
+                  entries.add(new MenuEntry(label, active, action, true));
+              }
+
+              private void addAction(String label, Runnable action) {
+                  entries.add(new MenuEntry(label, () -> false, action, false));
               }
 
               @Override
               protected void init() {
                   entries.clear();
                   if (page == 0) {
-                      add("Ночное зрение", () -> ClientEvents.nightVision, () -> {
+                      addToggle("KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
+                      addAction("Aura targets", () -> {
+                          Combat.targetMode = (Combat.targetMode + 1) % 3;
+                          rebuildWidgets();
+                      });
+                      addToggle("Head aim", () -> Combat.aim, () -> Combat.aim = !Combat.aim);
+                      addAction("Aim targets", () -> {
+                          Combat.aimMode = (Combat.aimMode + 1) % 3;
+                          rebuildWidgets();
+                      });
+                      addAction("Auto settings", () -> minecraft.setScreen(new AutoScreen()));
+                  } else if (page == 1) {
+                      addToggle("Ore ESP", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
+                      addToggle("Player ESP", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
+                      addToggle("Player skeleton", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
+                      addAction("Color & thickness", () -> minecraft.setScreen(new ColorScreen()));
+                      addAction("Crosshair", () -> minecraft.setScreen(new CrosshairScreen()));
+                  } else if (page == 2) {
+                      addToggle("Night vision", () -> ClientEvents.nightVision, () -> {
                           ClientEvents.nightVision = !ClientEvents.nightVision;
                           if (!ClientEvents.nightVision && minecraft.player != null)
                               minecraft.player.removeEffect(MobEffects.NIGHT_VISION);
                       });
-                      add("Авто-тотем", () -> ClientEvents.autoTotem, () -> ClientEvents.autoTotem = !ClientEvents.autoTotem);
-                      add("Подсветка руд", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
-                      add("Подсветка игроков", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
-                  } else if (page == 1) {
-                      add("Скелет игроков", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
-                      add("Настройка рук  ›", () -> false, () -> minecraft.setScreen(new HandScreen()));
-                      add("Прицел  ›", () -> false, () -> minecraft.setScreen(new CrosshairScreen()));
-                      add("Auto Jump", () -> Extras.autoJump, () -> Extras.autoJump = !Extras.autoJump);
-                      add("Inventory Move", () -> Extras.inventoryMove, () -> Extras.inventoryMove = !Extras.inventoryMove);
-                  } else if (page == 2) {
-                      add("Прочность", () -> Hud.durability, () -> Hud.durability = !Hud.durability);
-                      add("No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
-                      add("Авто-броня", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
-                      add("Настройка брони  ›", () -> false, () -> minecraft.setScreen(new ArmorScreen()));
+                      addToggle("Auto totem", () -> ClientEvents.autoTotem, () -> ClientEvents.autoTotem = !ClientEvents.autoTotem);
+                      addToggle("Auto Jump", () -> Extras.autoJump, () -> Extras.autoJump = !Extras.autoJump);
+                      addToggle("Inventory Move", () -> Extras.inventoryMove, () -> Extras.inventoryMove = !Extras.inventoryMove);
                   } else if (page == 3) {
-                      add("Настроить авто  ›", () -> false, () -> minecraft.setScreen(new AutoScreen()));
-                      add("Цвет и толщина  ›", () -> false, () -> minecraft.setScreen(new ColorScreen()));
-                      add("KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
-                      add("Цели KillAura: " + Combat.targetModeName(), () -> false, () -> {
-                          Combat.targetMode = (Combat.targetMode + 1) % 3;
-                          rebuildWidgets();
-                      });
+                      addToggle("Durability HUD", () -> Hud.durability, () -> Hud.durability = !Hud.durability);
+                      addToggle("Auto armor", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
+                      addAction("Armor settings", () -> minecraft.setScreen(new ArmorScreen()));
                   } else if (page == 4) {
-                      add("Наведение головы", () -> Combat.aim, () -> Combat.aim = !Combat.aim);
-                      add("Цели наведения: " + Combat.aimModeName(), () -> false, () -> {
-                          Combat.aimMode = (Combat.aimMode + 1) % 3;
-                          rebuildWidgets();
-                      });
-                      add("Авто Шалкер", () -> Extras.autoShulker, () -> Extras.autoShulker = !Extras.autoShulker);
-                      add("Авто Кристалл", () -> Extras.autoCrystal, () -> Extras.autoCrystal = !Extras.autoCrystal);
+                      addToggle("No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
+                      addToggle("Auto Shulker", () -> Extras.autoShulker, () -> Extras.autoShulker = !Extras.autoShulker);
+                      addToggle("Auto Crystal", () -> Extras.autoCrystal, () -> Extras.autoCrystal = !Extras.autoCrystal);
                   } else {
-                      add("Zoom", () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
-                      add("Настроить Zoom  ›", () -> false, () -> minecraft.setScreen(new DisplaySettingsScreen(true)));
-                      add("Растяжка экрана", () -> Extras.screenStretch, () -> Extras.screenStretch = !Extras.screenStretch);
-                      add("Размер растяжки  ›", () -> false, () -> minecraft.setScreen(new DisplaySettingsScreen(false)));
-                      add("Буст Урон", () -> Extras.attackSpeedBoost, () -> Extras.attackSpeedBoost = !Extras.attackSpeedBoost);
+                      addToggle("Zoom", () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
+                      addAction("Zoom settings", () -> minecraft.setScreen(new DisplaySettingsScreen(true)));
+                      addToggle("Screen stretch", () -> Extras.screenStretch, () -> Extras.screenStretch = !Extras.screenStretch);
+                      addAction("Stretch settings", () -> minecraft.setScreen(new DisplaySettingsScreen(false)));
+                      addToggle("Attack speed boost", () -> Extras.attackSpeedBoost, () -> Extras.attackSpeedBoost = !Extras.attackSpeedBoost);
                   }
+              }
+
+              private int panelW() { return Math.min(520, width - 24); }
+              private int panelH() { return Math.min(340, height - 24); }
+              private int panelX() { return (width - panelW()) / 2; }
+              private int panelY() { return (height - panelH()) / 2; }
+              private int sideW() { return Math.max(92, Math.min(118, panelW() / 4)); }
+
+              private void drawSwitch(GuiGraphics g, int x, int y, boolean on) {
+                  int track = on ? 0xFF7546D8 : 0xFF343341;
+                  g.fill(x, y, x + 28, y + 14, track);
+                  int knobX = on ? x + 16 : x + 2;
+                  g.fill(knobX, y + 2, knobX + 10, y + 12, 0xFFF2F0FA);
               }
 
               @Override
               public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
                   renderBackground(g, mouseX, mouseY, partialTick);
-                  int panelW = Math.min(390, width - 24);
-                  int panelH = 300;
-                  int left = (width - panelW) / 2;
-                  int top = (height - panelH) / 2;
-                  g.fill(0, 0, width, height, 0x99050B18);
-                  g.fill(left - 2, top - 2, left + panelW + 2, top + panelH + 2, 0xFF526DFF);
-                  g.fill(left, top, left + panelW, top + panelH, 0xF0111B2E);
-                  g.fill(left, top, left + panelW, top + 4, 0xFF65D7FF);
-                  g.drawString(font, "HELPERMOD", left + 18, top + 16, 0xFFFFFFFF, false);
-                  g.drawString(font, "CLIENT  /  НАСТРОЙКИ", left + 18, top + 31, 0xFF8DA8C9, false);
-                  g.drawString(font, "РАЗДЕЛ " + (page + 1) + " / 6", left + panelW - 92, top + 22, 0xFF9FB8FF, false);
 
-                  int itemTop = top + 58;
-                  int itemH = 34;
-                  int gap = 7;
+                  int x = panelX(), y = panelY(), w = panelW(), h = panelH();
+                  int sidebar = sideW();
+                  int contentX = x + sidebar;
+                  int contentW = w - sidebar;
+
+                  g.fill(0, 0, width, height, 0x9906040D);
+                  g.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFF4B2C83);
+                  g.fill(x, y, x + w, y + h, 0xF014121C);
+                  g.fill(x, y, x + sidebar, y + h, 0xFF100E18);
+                  g.fill(x + sidebar, y, x + sidebar + 1, y + h, 0xFF30263F);
+
+                  g.drawString(font, "✦ WEX / HELPER", x + 13, y + 15, 0xFFE9E3F7, false);
+                  g.drawString(font, "CLIENT", x + 13, y + 29, 0xFF887C9D, false);
+
+                  for (int i = 0; i < PAGES.length; i++) {
+                      int navY = y + 54 + i * 35;
+                      boolean selected = i == page;
+                      boolean hover = mouseX >= x + 7 && mouseX <= x + sidebar - 7
+                              && mouseY >= navY && mouseY <= navY + 28;
+                      if (selected) {
+                          g.fill(x + 7, navY, x + sidebar - 7, navY + 28, 0xFF30243F);
+                          g.fill(x + 7, navY, x + 9, navY + 28, 0xFF9A65F2);
+                      } else if (hover) {
+                          g.fill(x + 7, navY, x + sidebar - 7, navY + 28, 0xFF211C2B);
+                      }
+                      g.drawString(font, PAGES[i], x + 17, navY + 10,
+                              selected ? 0xFFEDE4FF : 0xFF9D96AA, false);
+                  }
+
+                  g.drawString(font, PAGES[page].toUpperCase(), contentX + 18, y + 17, 0xFFF0EAFB, false);
+                  g.drawString(font, "MODULES", contentX + 18, y + 31, 0xFF81778F, false);
+                  g.fill(contentX + 16, y + 43, x + w - 16, y + 44, 0xFF302A3A);
+
+                  int availableW = contentW - 32;
+                  int columns = availableW >= 280 ? 2 : 1;
+                  int gapX = 9;
+                  int cardW = (availableW - (columns - 1) * gapX) / columns;
+                  int cardH = 48;
+                  int gapY = 9;
+                  int startY = y + 56;
+
                   for (int i = 0; i < entries.size(); i++) {
                       MenuEntry e = entries.get(i);
-                      int y = itemTop + i * (itemH + gap);
-                      boolean hover = mouseX >= left + 16 && mouseX <= left + panelW - 16
-                              && mouseY >= y && mouseY <= y + itemH;
-                      int bg = hover ? 0xFF293B5D : 0xFF1B2942;
-                      g.fill(left + 16, y, left + panelW - 16, y + itemH, bg);
-                      g.fill(left + 16, y, left + 19, y + itemH, hover ? 0xFF6FE4FF : 0xFF526DFF);
-                      boolean toggle = e.label.indexOf("  ›") < 0
-                              && !e.label.startsWith("Цели ");
-                      String text = e.label;
-                      if (toggle) text += e.active.getAsBoolean() ? "   [ВКЛ]" : "   [ВЫКЛ]";
-                      int color = toggle && e.active.getAsBoolean() ? 0xFF73F0B0 : 0xFFE5EDFF;
-                      g.drawString(font, text, left + 29, y + 12, color, false);
-                      if (toggle) {
-                          int dot = e.active.getAsBoolean() ? 0xFF55E6A5 : 0xFF64748B;
-                          g.fill(left + panelW - 34, y + 13, left + panelW - 24, y + 23, dot);
+                      int col = i % columns;
+                      int row = i / columns;
+                      int cardX = contentX + 16 + col * (cardW + gapX);
+                      int cardY = startY + row * (cardH + gapY);
+                      boolean hover = mouseX >= cardX && mouseX <= cardX + cardW
+                              && mouseY >= cardY && mouseY <= cardY + cardH;
+                      g.fill(cardX, cardY, cardX + cardW, cardY + cardH,
+                              hover ? 0xFF292332 : 0xFF201C29);
+                      g.fill(cardX, cardY, cardX + cardW, cardY + 1, hover ? 0xFF8052C8 : 0xFF332B3D);
+
+                      g.drawString(font, e.label, cardX + 9, cardY + 10, 0xFFE4DEED, false);
+                      if (e.toggle) {
+                          boolean on = e.active.getAsBoolean();
+                          g.drawString(font, on ? "Enabled" : "Disabled", cardX + 9, cardY + 27,
+                                  on ? 0xFFB99AF3 : 0xFF827B8B, false);
+                          drawSwitch(g, cardX + cardW - 39, cardY + 17, on);
                       } else {
-                          g.drawString(font, "›", left + panelW - 31, y + 10, 0xFF78DFFF, false);
+                          g.drawString(font, "Open  ›", cardX + 9, cardY + 27, 0xFFAA8BDD, false);
                       }
                   }
 
-                  int footerY = top + panelH - 43;
-                  g.fill(left + 16, footerY, left + panelW - 16, footerY + 1, 0xFF344765);
-                  g.drawCenteredString(font, "<  СТРАНИЦА " + (page + 1) + "  >", width / 2, footerY + 12, 0xFFB8CCFF);
-                  g.drawCenteredString(font, "ЛКМ — выбрать     ESC — закрыть", width / 2, top + panelH - 17, 0xFF8296B5);
+                  g.drawString(font, "HELPERMOD  •  1.21 FORGE", x + 13, y + h - 17, 0xFF756D82, false);
+                  g.drawString(font, "ESC  CLOSE", x + w - 75, y + h - 17, 0xFF756D82, false);
               }
 
               @Override
               public boolean mouseClicked(double mouseX, double mouseY, int button) {
                   if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
-                  int panelW = Math.min(390, width - 24);
-                  int left = (width - panelW) / 2;
-                  int top = (height - 300) / 2;
-                  int itemTop = top + 58;
-                  int itemH = 34;
-                  int gap = 7;
+
+                  int x = panelX(), y = panelY(), w = panelW(), sidebar = sideW();
+                  for (int i = 0; i < PAGES.length; i++) {
+                      int navY = y + 54 + i * 35;
+                      if (mouseX >= x + 7 && mouseX <= x + sidebar - 7
+                              && mouseY >= navY && mouseY <= navY + 28) {
+                          page = i;
+                          rebuildWidgets();
+                          return true;
+                      }
+                  }
+
+                  int contentW = w - sidebar;
+                  int availableW = contentW - 32;
+                  int columns = availableW >= 280 ? 2 : 1;
+                  int gapX = 9, cardH = 48, gapY = 9;
+                  int cardW = (availableW - (columns - 1) * gapX) / columns;
+                  int startY = y + 56;
                   for (int i = 0; i < entries.size(); i++) {
-                      int y = itemTop + i * (itemH + gap);
-                      if (mouseX >= left + 16 && mouseX <= left + panelW - 16
-                              && mouseY >= y && mouseY <= y + itemH) {
+                      int col = i % columns, row = i / columns;
+                      int cardX = x + sidebar + 16 + col * (cardW + gapX);
+                      int cardY = startY + row * (cardH + gapY);
+                      if (mouseX >= cardX && mouseX <= cardX + cardW
+                              && mouseY >= cardY && mouseY <= cardY + cardH) {
                           entries.get(i).action.run();
                           if (minecraft.screen == this) rebuildWidgets();
                           return true;
                       }
-                  }
-                  int footerY = top + 300 - 43;
-                  if (mouseY >= footerY && mouseY <= footerY + 28
-                          && mouseX >= left + 16 && mouseX <= left + panelW - 16) {
-                      page = (page + 1) % 6;
-                      rebuildWidgets();
-                      return true;
                   }
                   return super.mouseClicked(mouseX, mouseY, button);
               }
@@ -289,45 +343,52 @@ jobs:
 
           class DisplaySettingsScreen extends Screen {
               private final boolean zoomSettings;
+
               DisplaySettingsScreen(boolean zoomSettings) {
-                  super(Component.literal(zoomSettings ? "Настройка Zoom" : "Размер растяжки"));
+                  super(Component.literal(zoomSettings ? "Zoom settings" : "Screen stretch"));
                   this.zoomSettings = zoomSettings;
               }
+
               @Override
               protected void init() {
                   int cx = width / 2 - 100;
                   if (zoomSettings) {
-                      addRenderableWidget(Button.builder(Component.literal("Поле зрения Zoom: " + Extras.zoomFov), b -> {
+                      addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+                              Component.literal("Zoom FOV: " + Extras.zoomFov), b -> {
                           Extras.zoomFov = Extras.zoomFov <= 10 ? 110 : Extras.zoomFov - 10;
                           rebuildWidgets();
                       }).bounds(cx, height / 2 - 35, 200, 20).build());
-                      addRenderableWidget(Button.builder(Component.literal("Приблизить (+)"), b -> {
+                      addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+                              Component.literal("Zoom in (+)"), b -> {
                           Extras.zoomFov = Math.max(10, Extras.zoomFov - 5);
                           rebuildWidgets();
                       }).bounds(cx, height / 2 - 10, 98, 20).build());
-                      addRenderableWidget(Button.builder(Component.literal("Отдалить (-)"), b -> {
+                      addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+                              Component.literal("Zoom out (-)"), b -> {
                           Extras.zoomFov = Math.min(110, Extras.zoomFov + 5);
                           rebuildWidgets();
                       }).bounds(cx + 102, height / 2 - 10, 98, 20).build());
                   } else {
-                      addRenderableWidget(Button.builder(Component.literal("Ширина: " + Extras.stretchWidth + "%"), b -> {
+                      addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+                              Component.literal("Width: " + Extras.stretchWidth + "%"), b -> {
                           Extras.stretchWidth = Extras.stretchWidth >= 200 ? 50 : Extras.stretchWidth + 10;
                           rebuildWidgets();
                       }).bounds(cx, height / 2 - 35, 200, 20).build());
-                      addRenderableWidget(Button.builder(Component.literal("Высота: " + Extras.stretchHeight + "%"), b -> {
+                      addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+                              Component.literal("Height: " + Extras.stretchHeight + "%"), b -> {
                           Extras.stretchHeight = Extras.stretchHeight >= 200 ? 50 : Extras.stretchHeight + 10;
                           rebuildWidgets();
                       }).bounds(cx, height / 2 - 10, 200, 20).build());
                   }
-                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
-                      .bounds(cx, height / 2 + 25, 200, 20).build());
+                  addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+                          Component.literal("Back"), b -> minecraft.setScreen(new MenuScreen()))
+                          .bounds(cx, height / 2 + 25, 200, 20).build());
               }
+
               @Override
               public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
                   renderBackground(g, mouseX, mouseY, partialTick);
                   super.render(g, mouseX, mouseY, partialTick);
-                  String note = zoomSettings ? "Меньше число = сильнее приближение" : "Настройки ширины и высоты (пока интерфейсные значения)";
-                  g.drawCenteredString(font, note, width / 2, height / 2 + 55, 0xFFFFFFFF);
               }
           }
           EOF
